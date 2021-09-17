@@ -436,7 +436,7 @@ impl<'ctx> PulseStream<'ctx> {
 
                         let battr = pa_buffer_attr {
                             maxlength: u32::max_value(),
-                            prebuf: 0,
+                            prebuf: u32::max_value(),
                             fragsize: u32::max_value(),
                             tlength: buffer_size_bytes * 2,
                             minreq: buffer_size_bytes / 4,
@@ -601,8 +601,44 @@ impl<'ctx> Drop for PulseStream<'ctx> {
 
 impl<'ctx> StreamOps for PulseStream<'ctx> {
     fn start(&mut self) -> Result<()> {
+        fn output_preroll(_: &pulse::MainloopApi, u: *mut c_void) {
+            let stm = unsafe { &mut *(u as *mut PulseStream) };
+            if stm.shutdown {
+                return;
+            }
+            let size = stm
+                .output_stream
+                .as_ref()
+                .map_or(0, |s| s.writable_size().unwrap_or(0));
+            if let Some(ref output_stream) = stm.output_stream {
+                match output_stream.begin_write(size) {
+                    Err(e) => {
+                        panic!("Failed to write data during preroll: {}", e);
+                    }
+                    Ok((buffer, size)) => {
+                        let slice: &mut [u8] =
+                            unsafe { slice::from_raw_parts_mut::<u8>(buffer as *mut u8, size) };
+                        slice.fill(0);
+                        let r = output_stream.write(buffer, size, 0, pulse::SeekMode::Relative);
+                        debug_assert!(r.is_ok());
+                    }
+                }
+            }
+        }
         self.shutdown = false;
         self.cork(CorkState::uncork() | CorkState::notify());
+
+        if self.output_stream.is_some() {
+            /* When doing output-only or duplex, we need to manually call user cb once in order to
+             * make things roll. This is done via a defer event in order to execute it from PA
+             * server thread. */
+            self.context.mainloop.lock();
+            self.context
+                .mainloop
+                .get_api()
+                .once(output_preroll, self as *const _ as *mut _);
+            self.context.mainloop.unlock();
+        }
 
         Ok(())
     }
