@@ -369,6 +369,40 @@ impl Stream {
         Ok(unsafe { operation::from_raw_ptr(r) })
     }
 
+    pub fn trigger<CB>(&self, _: CB, userdata: *mut c_void) -> Result<Operation>
+    where
+        CB: Fn(&Stream, i32, *mut c_void),
+    {
+        assert_eq!(mem::size_of::<CB>(), 0);
+
+        // See: A note about `wrapped` functions
+        unsafe extern "C" fn wrapped<F>(
+            s: *mut ffi::pa_stream,
+            success: c_int,
+            userdata: *mut c_void,
+        ) where
+            F: Fn(&Stream, i32, *mut c_void),
+        {
+            let mut stm = stream::from_raw_ptr(s);
+            let cb = MaybeUninit::<F>::uninit();
+            let result = (*cb.as_ptr())(&mut stm, success, userdata);
+            forget(stm);
+
+            result
+        }
+
+        let r = unsafe { ffi::pa_stream_trigger(self.raw_mut(), Some(wrapped::<CB>), userdata) };
+        if r.is_null() {
+            let err = if let Some(c) = self.get_context() {
+                c.errno()
+            } else {
+                ffi::PA_ERR_UNKNOWN
+            };
+            return Err(ErrorCode::from_error_code(err));
+        }
+        Ok(unsafe { operation::from_raw_ptr(r) })
+    }
+
     pub fn get_time(&self) -> Result<USec> {
         let mut usec: USec = 0;
         let r = unsafe { ffi::pa_stream_get_time(self.raw_mut(), &mut usec) };

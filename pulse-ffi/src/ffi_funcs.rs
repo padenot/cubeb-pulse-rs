@@ -157,6 +157,11 @@ mod static_fns {
             cb: pa_stream_success_cb_t,
             userdata: *mut c_void,
         ) -> *mut pa_operation;
+        pub fn pa_stream_trigger(
+            s: *mut pa_stream,
+            cb: pa_stream_success_cb_t,
+            userdata: *mut ::std::os::raw::c_void,
+        ) -> *mut pa_operation;
         pub fn pa_stream_disconnect(s: *mut pa_stream) -> c_int;
         pub fn pa_stream_drop(p: *mut pa_stream) -> c_int;
         pub fn pa_stream_get_buffer_attr(s: *const pa_stream) -> *const pa_buffer_attr;
@@ -547,6 +552,13 @@ mod dynamic_fns {
             };
             PA_STREAM_CORK = {
                 let fp = dlsym(h, cstr!("pa_stream_cork"));
+                if fp.is_null() {
+                    return None;
+                }
+                fp
+            };
+            PA_STREAM_TRIGGER = {
+                let fp = dlsym(h, cstr!("pa_stream_trigger"));
                 if fp.is_null() {
                     return None;
                 }
@@ -1311,6 +1323,23 @@ mod dynamic_fns {
                 *mut c_void,
             ) -> *mut pa_operation,
         >(PA_STREAM_CORK))(s, b, cb, userdata)
+    }
+
+    static mut PA_STREAM_TRIGGER: *mut ::libc::c_void = 0 as *mut _;
+    #[inline]
+    pub unsafe fn pa_stream_trigger(
+        s: *mut pa_stream,
+        cb: pa_stream_success_cb_t,
+        userdata: *mut c_void,
+    ) -> *mut pa_operation {
+        (::std::mem::transmute::<
+            _,
+            extern "C" fn(
+                *mut pa_stream,
+                pa_stream_success_cb_t,
+                *mut c_void,
+            ) -> *mut pa_operation,
+        >(PA_STREAM_TRIGGER))(s, cb, userdata)
     }
 
     static mut PA_STREAM_DISCONNECT: *mut ::libc::c_void = 0 as *mut _;
