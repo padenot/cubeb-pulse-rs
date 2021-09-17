@@ -603,6 +603,9 @@ impl<'ctx> StreamOps for PulseStream<'ctx> {
     fn start(&mut self) -> Result<()> {
         self.shutdown = false;
         self.cork(CorkState::uncork() | CorkState::notify());
+        if let Some(ref output_stream) = self.output_stream {
+            output_stream.trigger(stream_success, self as *const _ as *mut _);
+        }
 
         Ok(())
     }
