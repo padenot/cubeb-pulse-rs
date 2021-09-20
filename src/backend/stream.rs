@@ -602,6 +602,7 @@ impl<'ctx> Drop for PulseStream<'ctx> {
 impl<'ctx> StreamOps for PulseStream<'ctx> {
     fn start(&mut self) -> Result<()> {
         fn output_preroll(_: &pulse::MainloopApi, u: *mut c_void) {
+            println!("PREROLL");
             let stm = unsafe { &mut *(u as *mut PulseStream) };
             if stm.shutdown {
                 return;
@@ -611,22 +612,29 @@ impl<'ctx> StreamOps for PulseStream<'ctx> {
                 .as_ref()
                 .map_or(0, |s| s.writable_size().unwrap_or(0));
             if let Some(ref output_stream) = stm.output_stream {
-                match output_stream.begin_write(size) {
-                    Err(e) => {
-                        panic!("Failed to write data during preroll: {}", e);
+                if size > 0 {
+                    match output_stream.begin_write(size) {
+                        Err(e) => {
+                            panic!("Failed to write data during preroll: {}", e);
+                        }
+                        Ok((buffer, size)) => {
+                            let slice: &mut [u8] =
+                                unsafe { slice::from_raw_parts_mut::<u8>(buffer as *mut u8, size) };
+                            slice.fill(0);
+                            let r = output_stream.write(buffer, size, 0, pulse::SeekMode::Relative);
+                            println!("PREROLL OK");
+                            debug_assert!(r.is_ok());
+                        }
                     }
-                    Ok((buffer, size)) => {
-                        let slice: &mut [u8] =
-                            unsafe { slice::from_raw_parts_mut::<u8>(buffer as *mut u8, size) };
-                        slice.fill(0);
-                        let r = output_stream.write(buffer, size, 0, pulse::SeekMode::Relative);
-                        debug_assert!(r.is_ok());
-                    }
+                } else {
+                    println!("NO AVAILABLE WRITE");
                 }
             }
         }
+        println!("CORK");
         self.shutdown = false;
         self.cork(CorkState::uncork() | CorkState::notify());
+        println!("CORKED");
 
         if self.output_stream.is_some() {
             /* When doing output-only or duplex, we need to manually call user cb once in order to
@@ -1007,6 +1015,8 @@ impl<'ctx> PulseStream<'ctx> {
             stm.drain_timer = ptr::null_mut();
             stm.context.mainloop.signal();
         }
+
+        println!("CALLBACK");
 
         if let Some(ref stm) = self.output_stream {
             let frame_size = self.output_sample_spec.frame_size();
